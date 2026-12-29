@@ -752,10 +752,12 @@ with tab2:
                 language="http",
             )
 
-    with s2:
+      with s2:
         demo = st.session_state.get("qr_demo")
         if not demo:
-            st.info("Bấm **Tạo chữ ký & sinh VietQR** để hiển thị mã QR.")
+            st.info("Bấm **Tạo chữ ký & sinh VietQR** để kiểm tra.")
+        elif "Hợp lệ" not in demo["scenario"]:
+            st.warning("Giao dịch bị từ chối (HTTP 401) — không sinh mã VietQR.")
         else:
             qr_text = f"VIETQR|ORD={demo['order_id']}|AMT={demo['amount']}|ADD={urllib.parse.quote(demo['order_id'])}"
             st.image(
@@ -763,5 +765,6 @@ with tab2:
                 caption=f"Mã VietQR thanh toán · {demo['order_id']} ({fmt_vnd(demo['amount'])})",
                 width=260,
             )
+
 
 
