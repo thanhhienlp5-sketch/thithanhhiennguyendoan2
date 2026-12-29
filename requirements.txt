@@ -1,5 +1,4 @@
 streamlit
 pandas
-qrcode
+qrcode[pil]
 pillow
-default_secret = st.secrets.get("HMAC_SECRET", "demo-secret-key-2026")
