@@ -1,0 +1,5 @@
+streamlit
+pandas
+qrcode
+pillow
+default_secret = st.secrets.get("HMAC_SECRET", "demo-secret-key-2026")
