@@ -631,11 +631,6 @@ def make_qr_image(payload: str) -> bytes:
     return buf.getvalue()
 
 
-if st.session_state.get("recon_schema") != "recon_v2":
-    m0, g0, b0 = sample_logs()
-    st.session_state["recon_df"] = reconcile_3way(m0, g0, b0, 1.5)
-    st.session_state["recon_schema"] = "recon_v2"
-
 tab1, tab2 = st.tabs(
     [
         "📊 I. Dashboard Đối Soát Tự Động 3 Bên",
@@ -644,55 +639,65 @@ tab1, tab2 = st.tabs(
 )
 
 with tab1:
-    with st.expander("⚙️ Nguồn dữ liệu đầu vào & tham số MDR (Đang nạp sẵn lô mẫu 24 giao dịch)", expanded=False):
+    with st.expander("⚙️ Nguồn dữ liệu đầu vào & tham số MDR", expanded=True):
         c1, c2, c3 = st.columns(3)
         f_m = c1.file_uploader("1. Bảng kê Merchant (CSV)", type=["csv"], key="m_csv")
         f_g = c2.file_uploader("2. Nhật ký Gateway (CSV)", type=["csv"], key="g_csv")
         f_b = c3.file_uploader("3. Sao kê ngân hàng (CSV)", type=["csv"], key="b_csv")
 
-        p1, p2, p3 = st.columns([1.2, 1.2, 1.6])
+        p1, p2, p3 = st.columns([1.2, 1.4, 1.6])
         mdr = p1.number_input("Tỷ lệ phí MDR (%):", min_value=0.0, max_value=10.0, value=1.5, step=0.1)
-        if p2.button("Nạp lại lô mẫu 24 đơn", use_container_width=True):
+        load_24 = p2.button("📥 Nạp mẫu 24 đơn", use_container_width=True)
+        run_custom = p3.button("▶ Chạy đối soát", type="primary", use_container_width=True)
+
+        if load_24:
             m_df, g_df, b_df = sample_logs()
             st.session_state["recon_df"] = reconcile_3way(m_df, g_df, b_df, mdr)
-        if p3.button("▶ Chạy lại đối soát với cấu hình mới", type="primary", use_container_width=True):
+            st.session_state["recon_schema"] = "recon_v2"
+        elif run_custom:
             m_df = load_csv_or_none(f_m, "amount_m")
             g_df = load_csv_or_none(f_g, "amount_g")
             b_df = load_csv_or_none(f_b, "bank_amount")
             if m_df is None or g_df is None or b_df is None:
                 m_df, g_df, b_df = sample_logs()
             st.session_state["recon_df"] = reconcile_3way(m_df, g_df, b_df, mdr)
+            st.session_state["recon_schema"] = "recon_v2"
 
-    full_df = st.session_state["recon_df"]
+    if "recon_df" not in st.session_state or st.session_state.get("recon_schema") != "recon_v2":
+        st.info(
+            "Chưa có dữ liệu đối soát. Bấm **Nạp mẫu 24 đơn** hoặc tải 3 file CSV rồi bấm **Chạy đối soát** để hiển thị dashboard."
+        )
+    else:
+        full_df = st.session_state["recon_df"]
 
-    s1, s2, s3 = st.columns([1.4, 1.6, 1.2])
-    channels = sorted(full_df["channel"].dropna().unique().tolist())
-    sel_channels = s1.multiselect("Slicer · Kênh thanh toán", channels, default=channels)
+        s1, s2, s3 = st.columns([1.4, 1.6, 1.2])
+        channels = sorted(full_df["channel"].dropna().unique().tolist())
+        sel_channels = s1.multiselect("Slicer · Kênh thanh toán", channels, default=channels)
 
-    statuses = sorted(full_df["recon_status"].dropna().unique().tolist())
-    sel_statuses = s2.multiselect(
-        "Slicer · Trạng thái đối soát",
-        statuses,
-        default=statuses,
-        format_func=lambda s: STATUS_META.get(s, (s, "", ""))[0],
-    )
-    search_oid = s3.text_input("Tìm kiếm nhanh (Mã đơn / Đối tác)", placeholder="VD: ORD-106 hoặc H'AMORISE").strip().upper()
+        statuses = sorted(full_df["recon_status"].dropna().unique().tolist())
+        sel_statuses = s2.multiselect(
+            "Slicer · Trạng thái đối soát",
+            statuses,
+            default=statuses,
+            format_func=lambda s: STATUS_META.get(s, (s, "", ""))[0],
+        )
+        search_oid = s3.text_input("Tìm kiếm nhanh (Mã đơn / Đối tác)", placeholder="VD: ORD-106").strip().upper()
 
-    filtered = full_df.copy()
-    if sel_channels:
-        filtered = filtered[filtered["channel"].isin(sel_channels)]
-    if sel_statuses:
-        filtered = filtered[filtered["recon_status"].isin(sel_statuses)]
-    if search_oid:
-        mask = filtered["order_id"].astype(str).str.upper().str.contains(search_oid, na=False) | filtered[
-            "merchant"
-        ].astype(str).str.upper().str.contains(search_oid, na=False)
-        filtered = filtered[mask]
+        filtered = full_df.copy()
+        if sel_channels:
+            filtered = filtered[filtered["channel"].isin(sel_channels)]
+        if sel_statuses:
+            filtered = filtered[filtered["recon_status"].isin(sel_statuses)]
+        if search_oid:
+            mask = filtered["order_id"].astype(str).str.upper().str.contains(search_oid, na=False) | filtered[
+                "merchant"
+            ].astype(str).str.upper().str.contains(search_oid, na=False)
+            filtered = filtered[mask]
 
-    render_pbi_kpis(filtered)
-    st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
-    render_pbi_charts(filtered)
-    render_pbi_table(filtered)
+        render_pbi_kpis(filtered)
+        st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
+        render_pbi_charts(filtered)
+        render_pbi_table(filtered)
 
 with tab2:
     st.markdown(
@@ -738,3 +743,4 @@ with tab2:
     with s2:
         qr_text = f"VIETQR|ORD={order_id}|AMT={int(amount)}|ADD={urllib.parse.quote(order_id)}"
         st.image(make_qr_image(qr_text), caption=f"Mã VietQR thanh toán · {order_id} ({fmt_vnd(amount)})", width=260)
+
