@@ -698,7 +698,6 @@ with tab1:
         st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
         render_pbi_charts(filtered)
         render_pbi_table(filtered)
-
 with tab2:
     st.markdown(
         """
@@ -722,25 +721,47 @@ with tab2:
                 "Gói tin quá hạn > 5 phút (HTTP 401 - Replay Attack)",
             ],
         )
-        ts = int(datetime.now(timezone.utc).timestamp()) - (600 if "quá hạn" in scenario else 0)
-        payload = json.dumps({"order_id": order_id, "amount": int(amount), "ts": ts}, separators=(",", ":"))
-        sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
-        if "Giả mạo" in scenario:
-            sig = "00" + sig[2:]
+        run_qr = st.button("🔐 Tạo chữ ký & sinh VietQR", type="primary", use_container_width=True)
 
-        if "Hợp lệ" in scenario:
-            st.success("HTTP 200 OK — Chữ ký HMAC-SHA256 hợp lệ & timestamp nằm trong cửa sổ cho phép.")
-        else:
-            st.error("HTTP 401 Unauthorized — Từ chối giao dịch do sai chữ ký hoặc hết hạn timestamp.")
-        st.code(
-            f"POST /api/v1/webhook/reconcile\n"
-            f"X-Timestamp: {ts}\n"
-            f"X-Signature: {sig}\n\n"
-            f"Payload: {payload}",
-            language="http",
-        )
+        if run_qr:
+            ts = int(datetime.now(timezone.utc).timestamp()) - (600 if "quá hạn" in scenario else 0)
+            payload = json.dumps({"order_id": order_id, "amount": int(amount), "ts": ts}, separators=(",", ":"))
+            sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+            if "Giả mạo" in scenario:
+                sig = "00" + sig[2:]
+            st.session_state["qr_demo"] = {
+                "order_id": order_id,
+                "amount": int(amount),
+                "scenario": scenario,
+                "ts": ts,
+                "payload": payload,
+                "sig": sig,
+            }
+
+        demo = st.session_state.get("qr_demo")
+        if demo:
+            if "Hợp lệ" in demo["scenario"]:
+                st.success("HTTP 200 OK — Chữ ký HMAC-SHA256 hợp lệ & timestamp nằm trong cửa sổ cho phép.")
+            else:
+                st.error("HTTP 401 Unauthorized — Từ chối giao dịch do sai chữ ký hoặc hết hạn timestamp.")
+            st.code(
+                f"POST /api/v1/webhook/reconcile\n"
+                f"X-Timestamp: {demo['ts']}\n"
+                f"X-Signature: {demo['sig']}\n\n"
+                f"Payload: {demo['payload']}",
+                language="http",
+            )
 
     with s2:
-        qr_text = f"VIETQR|ORD={order_id}|AMT={int(amount)}|ADD={urllib.parse.quote(order_id)}"
-        st.image(make_qr_image(qr_text), caption=f"Mã VietQR thanh toán · {order_id} ({fmt_vnd(amount)})", width=260)
+        demo = st.session_state.get("qr_demo")
+        if not demo:
+            st.info("Bấm **Tạo chữ ký & sinh VietQR** để hiển thị mã QR.")
+        else:
+            qr_text = f"VIETQR|ORD={demo['order_id']}|AMT={demo['amount']}|ADD={urllib.parse.quote(demo['order_id'])}"
+            st.image(
+                make_qr_image(qr_text),
+                caption=f"Mã VietQR thanh toán · {demo['order_id']} ({fmt_vnd(demo['amount'])})",
+                width=260,
+            )
+
 
