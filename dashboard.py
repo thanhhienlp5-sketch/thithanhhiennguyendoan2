@@ -698,6 +698,7 @@ with tab1:
         st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
         render_pbi_charts(filtered)
         render_pbi_table(filtered)
+
 with tab2:
     st.markdown(
         """
@@ -721,7 +722,7 @@ with tab2:
                 "Gói tin quá hạn > 5 phút (HTTP 401 - Replay Attack)",
             ],
         )
-        run_qr = st.button("🔐 Tạo chữ ký & sinh VietQR", type="primary", use_container_width=True)
+        run_qr = st.button("🔐 Tạo chữ ký & kiểm tra VietQR", type="primary", use_container_width=True)
 
         if run_qr:
             ts = int(datetime.now(timezone.utc).timestamp()) - (600 if "quá hạn" in scenario else 0)
@@ -752,10 +753,10 @@ with tab2:
                 language="http",
             )
 
-      with s2:
+    with s2:
         demo = st.session_state.get("qr_demo")
         if not demo:
-            st.info("Bấm **Tạo chữ ký & sinh VietQR** để kiểm tra.")
+            st.info("Bấm **Tạo chữ ký & kiểm tra VietQR** để kiểm tra.")
         elif "Hợp lệ" not in demo["scenario"]:
             st.warning("Giao dịch bị từ chối (HTTP 401) — không sinh mã VietQR.")
         else:
@@ -765,6 +766,3 @@ with tab2:
                 caption=f"Mã VietQR thanh toán · {demo['order_id']} ({fmt_vnd(demo['amount'])})",
                 width=260,
             )
-
-
-
