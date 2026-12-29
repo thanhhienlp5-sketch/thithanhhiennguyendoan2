@@ -16,10 +16,6 @@ st.set_page_config(
     layout="wide",
 )
 
-GITHUB_REPO_RAW_BASE = (
-    "https://raw.githubusercontent.com/thanhhienlp5-sketch/thithanhhiennguyendoan2/main"
-)
-
 STATUS_META = {
     "MATCHED": ("Khớp 3 bên", "#2E7D6B", "#E6F4F0"),
     "AMOUNT_MISMATCH": ("Lệch số tiền", "#C0564B", "#FCECE9"),
@@ -247,23 +243,6 @@ def load_csv_or_none(uploaded, val_col: str):
         return None
     df = pd.read_csv(uploaded)
     return normalize_ledger_df(df, val_col)
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def fetch_github_csv(raw_url: str) -> pd.DataFrame:
-    return pd.read_csv(raw_url)
-
-
-def load_github_3way(base_raw_url: str, m_file: str, g_file: str, b_file: str):
-    base = base_raw_url.rstrip("/")
-    m_raw = fetch_github_csv(f"{base}/{m_file.lstrip('/')}")
-    g_raw = fetch_github_csv(f"{base}/{g_file.lstrip('/')}")
-    b_raw = fetch_github_csv(f"{base}/{b_file.lstrip('/')}")
-    return (
-        normalize_ledger_df(m_raw, "amount_m"),
-        normalize_ledger_df(g_raw, "amount_g"),
-        normalize_ledger_df(b_raw, "bank_amount"),
-    )
 
 
 def reconcile_3way(m_df, g_df, b_df, mdr_pct: float) -> pd.DataFrame:
@@ -665,19 +644,6 @@ tab1, tab2 = st.tabs(
 
 with tab1:
     with st.expander("⚙️ Nguồn dữ liệu đầu vào & tham số MDR", expanded=True):
-        gh_col, gh_btn_col = st.columns([3.2, 1.2])
-        gh_base = gh_col.text_input(
-            "GitHub Raw Base URL (3 file mẫu trong repo)",
-            value=GITHUB_REPO_RAW_BASE,
-        )
-        load_github = gh_btn_col.button("☁ Tải 3 CSV từ GitHub", type="primary", use_container_width=True)
-
-        g1, g2, g3 = st.columns(3)
-        gh_m = g1.text_input("File Merchant", value="merchant_web.csv")
-        gh_g = g2.text_input("File Gateway", value="gateway_web.csv")
-        gh_b = g3.text_input("File Ngân hàng", value="bank_web.csv")
-
-        st.divider()
         c1, c2, c3 = st.columns(3)
         f_m = c1.file_uploader("1. Bảng kê Merchant (CSV)", type=["csv"], key="m_csv")
         f_g = c2.file_uploader("2. Nhật ký Gateway (CSV)", type=["csv"], key="g_csv")
@@ -686,17 +652,9 @@ with tab1:
         p1, p2, p3 = st.columns([1.2, 1.4, 1.6])
         mdr = p1.number_input("Tỷ lệ phí MDR (%):", min_value=0.0, max_value=10.0, value=1.5, step=0.1)
         load_24 = p2.button("📥 Nạp mẫu 24 đơn", use_container_width=True)
-        run_custom = p3.button("▶ Chạy đối soát từ file tải lên", use_container_width=True)
+        run_custom = p3.button("▶ Chạy đối soát", type="primary", use_container_width=True)
 
-        if load_github:
-            try:
-                m_df, g_df, b_df = load_github_3way(gh_base, gh_m, gh_g, gh_b)
-                st.session_state["recon_df"] = reconcile_3way(m_df, g_df, b_df, mdr)
-                st.session_state["recon_schema"] = "recon_v2"
-                st.session_state["recon_source"] = f"GitHub: {gh_m}, {gh_g}, {gh_b}"
-            except Exception as exc:
-                st.error(f"Không tải được CSV từ GitHub (kiểm tra đã push 3 file lên nhánh main chưa): {exc}")
-        elif load_24:
+        if load_24:
             m_df, g_df, b_df = sample_logs()
             st.session_state["recon_df"] = reconcile_3way(m_df, g_df, b_df, mdr)
             st.session_state["recon_schema"] = "recon_v2"
@@ -716,7 +674,7 @@ with tab1:
 
     if "recon_df" not in st.session_state or st.session_state.get("recon_schema") != "recon_v2":
         st.info(
-            "Chưa có dữ liệu đối soát. Bấm **Tải 3 CSV từ GitHub**, **Nạp mẫu 24 đơn** hoặc tải 3 file CSV rồi bấm **Chạy đối soát từ file tải lên**."
+            "Chưa có dữ liệu đối soát. Bấm **Nạp mẫu 24 đơn** hoặc tải 3 file CSV rồi bấm **Chạy đối soát**."
         )
     else:
         if st.session_state.get("recon_source"):
