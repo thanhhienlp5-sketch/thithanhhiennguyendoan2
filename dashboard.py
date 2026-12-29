@@ -235,31 +235,35 @@ def load_csv_or_none(uploaded, val_col):
             val_col: pd.to_numeric(df[amt], errors="coerce"),
         }
     )
-    if "channel" in cols:
-        out["channel"] = df[cols["channel"]].astype(str)
-    if "time" in cols:
-        out["time"] = df[cols["time"]].astype(str)
-    if "merchant" in cols:
-        out["merchant"] = df[cols["merchant"]].astype(str)
+    for extra in ("channel", "time", "merchant"):
+        if extra in cols:
+            out[extra] = df[cols[extra]].astype(str)
     return out
 
 
 def reconcile_3way(m_df, g_df, b_df, mdr_pct: float) -> pd.DataFrame:
-    df = m_df.merge(g_df, on="order_id", how="outer", suffixes=("", "_g")).merge(
-        b_df, on="order_id", how="outer", suffixes=("", "_b")
-    )
+    m_core = m_df[["order_id", "amount_m"]].drop_duplicates("order_id")
+    g_core = g_df[["order_id", "amount_g"]].drop_duplicates("order_id")
+    b_core = b_df[["order_id", "bank_amount"]].drop_duplicates("order_id")
+
+    df = m_core.merge(g_core, on="order_id", how="outer").merge(b_core, on="order_id", how="outer")
+
+    meta_frames = [
+        d[[c for c in ("order_id", "channel", "time", "merchant") if c in d.columns]]
+        for d in (m_df, g_df, b_df)
+    ]
+    meta = pd.concat(meta_frames, ignore_index=True).drop_duplicates("order_id")
+    df = df.merge(meta, on="order_id", how="left")
 
     for col, fallback in [("channel", "VietQR"), ("time", "12:00"), ("merchant", "Merchant Mặc định")]:
-        c_g, c_b = f"{col}_g", f"{col}_b"
         if col not in df.columns:
             df[col] = fallback
-        if c_g in df.columns:
-            df[col] = df[col].fillna(df[c_g])
-            df.drop(columns=[c_g], inplace=True)
-        if c_b in df.columns:
-            df[col] = df[col].fillna(df[c_b])
-            df.drop(columns=[c_b], inplace=True)
-        df[col] = df[col].fillna(fallback)
+        df[col] = df[col].fillna(fallback).astype(str)
+
+    for amt_col in ("amount_m", "amount_g", "bank_amount"):
+        if amt_col not in df.columns:
+            df[amt_col] = float("nan")
+        df[amt_col] = pd.to_numeric(df[amt_col], errors="coerce")
 
     df = df.sort_values(["time", "order_id"]).reset_index(drop=True)
 
@@ -274,71 +278,61 @@ def reconcile_3way(m_df, g_df, b_df, mdr_pct: float) -> pd.DataFrame:
         return "AMOUNT_MISMATCH"
 
     df["recon_status"] = df.apply(classify, axis=1)
-    df["expected_amount"] = df["amount_m"].fillna(df["amount_g"]).fillna(df["bank_amount"]).fillna(0)
-    df["actual_bank"] = df["bank_amount"].fillna(0)
+    df["expected_amount"] = df["amount_m"].fillna(df["amount_g"]).fillna(df["bank_amount"]).fillna(0.0)
+    df["actual_bank"] = df["bank_amount"].fillna(0.0)
     df["discrepancy"] = df["actual_bank"] - df["expected_amount"]
 
-    df["mdr_fee"] = df.apply(
-        lambda r: 0
-        if r["recon_status"] == "MISSING_IN_BANK"
-        else int(round(float(r["actual_bank"]) * mdr_pct / 100.0)),
-        axis=1,
-    )
-    df["net_settlement"] = df.apply(
-        lambda r: 0
-        if r["recon_status"] == "MISSING_IN_BANK"
-        else int(round(float(r["actual_bank"]) - r["mdr_fee"])),
-        axis=1,
-    )
+    df["mdr_fee"] = [
+        0 if status == "MISSING_IN_BANK" else int(round(float(bank) * mdr_pct / 100.0))
+        for status, bank in zip(df["recon_status"], df["actual_bank"])
+    ]
+    df["net_settlement"] = [
+        0 if status == "MISSING_IN_BANK" else int(round(float(bank) - fee))
+        for status, bank, fee in zip(df["recon_status"], df["actual_bank"], df["mdr_fee"])
+    ]
     return df
 
 
 def render_pbi_kpis(df: pd.DataFrame) -> None:
     total_cnt = len(df)
-    total_gmv = float(df["expected_amount"].sum())
+    total_gmv = float(df["expected_amount"].sum()) if total_cnt else 0.0
 
     matched_df = df[df["recon_status"] == "MATCHED"]
     matched_cnt = len(matched_df)
-    matched_val = float(matched_df["actual_bank"].sum())
+    matched_val = float(matched_df["actual_bank"].sum()) if matched_cnt else 0.0
     match_rate = (matched_cnt / total_cnt * 100) if total_cnt else 0.0
 
     issue_df = df[df["recon_status"] != "MATCHED"]
     issue_cnt = len(issue_df)
-    issue_abs = float(issue_df["discrepancy"].abs().sum())
+    issue_abs = float(issue_df["discrepancy"].abs().sum()) if issue_cnt else 0.0
     issue_rate = (issue_cnt / total_cnt * 100) if total_cnt else 0.0
 
-    net_total = float(df["net_settlement"].sum())
-    mdr_total = float(df["mdr_fee"].sum())
+    net_total = float(df["net_settlement"].sum()) if total_cnt else 0.0
+    mdr_total = float(df["mdr_fee"].sum()) if total_cnt else 0.0
     net_ratio = (net_total / total_gmv * 100) if total_gmv else 0.0
 
     cards = [
-        (
-            "Tổng giá trị lô (GMV)",
-            fmt_vnd(total_gmv),
-            f"{total_cnt} giao dịch ghi nhận",
-            "#3B2824",
-            100,
-        ),
+        ("Tổng giá trị lô (GMV)", fmt_vnd(total_gmv), f"{total_cnt} giao dịch ghi nhận", "#3B2824", 100),
         (
             "Giá trị khớp 3 bên",
             fmt_vnd(matched_val),
             f"{matched_cnt}/{total_cnt} đơn khớp ({match_rate:.1f}%)",
             "#2E7D6B",
-            min(100, max(5, int(match_rate))),
+            min(100, max(5, int(match_rate))) if total_cnt else 0,
         ),
         (
             "Giá trị lệch / treo",
             fmt_vnd(issue_abs),
             f"{issue_cnt} đơn cần tra soát ({issue_rate:.1f}%)",
             "#C0564B",
-            min(100, max(5, int(issue_rate))),
+            min(100, max(5, int(issue_rate))) if issue_cnt else 0,
         ),
         (
             "Thực nhận sau MDR",
             fmt_vnd(net_total),
             f"Phí MDR đã trừ: {fmt_vnd(mdr_total)}",
             "#8C4A5A",
-            min(100, max(5, int(net_ratio))),
+            min(100, max(5, int(net_ratio))) if total_cnt else 0,
         ),
     ]
 
@@ -360,6 +354,10 @@ def render_pbi_kpis(df: pd.DataFrame) -> None:
 
 
 def render_pbi_charts(df: pd.DataFrame) -> None:
+    if df.empty:
+        st.info("Không có giao dịch nào khớp với bộ lọc hiện tại.")
+        return
+
     r1_left, r1_right = st.columns([1, 1.55], gap="medium")
 
     with r1_left:
@@ -372,16 +370,12 @@ def render_pbi_charts(df: pd.DataFrame) -> None:
             """,
             unsafe_allow_html=True,
         )
-        donut_df = (
-            df["recon_status"]
-            .value_counts()
-            .rename_axis("status")
-            .reset_index(name="count")
-        )
+        donut_df = df["recon_status"].value_counts().rename_axis("status").reset_index(name="count")
         donut_df["label"] = donut_df["status"].map(lambda s: STATUS_META.get(s, (s, "#3B2824", "#EEE"))[0])
         donut_df["pct"] = (donut_df["count"] / donut_df["count"].sum() * 100).round(1)
-        domain = [STATUS_META[k][0] for k in STATUS_META if k in set(df["recon_status"])]
-        colors = [STATUS_META[k][1] for k in STATUS_META if k in set(df["recon_status"])]
+        present = set(df["recon_status"])
+        domain = [STATUS_META[k][0] for k in STATUS_META if k in present]
+        colors = [STATUS_META[k][1] for k in STATUS_META if k in present]
 
         base = alt.Chart(donut_df).encode(
             theta=alt.Theta("count:Q", stack=True),
@@ -519,9 +513,7 @@ def render_pbi_charts(df: pd.DataFrame) -> None:
                 .sum()
                 .sort_values("abs_diff", ascending=False)
             )
-            var_sum["label"] = var_sum["recon_status"].map(
-                lambda s: STATUS_META.get(s, (s, "#C0564B", "#EEE"))[0]
-            )
+            var_sum["label"] = var_sum["recon_status"].map(lambda s: STATUS_META.get(s, (s, "#C0564B", "#EEE"))[0])
             hbar = (
                 alt.Chart(var_sum)
                 .mark_bar(cornerRadiusTopRight=6, cornerRadiusBottomRight=6, size=28, color="#C0564B")
@@ -549,13 +541,8 @@ def render_pbi_table(df: pd.DataFrame) -> None:
         unsafe_allow_html=True,
     )
 
-    sub_all, sub_err = st.tabs(
-        [
-            f"Tất cả giao dịch ({len(df)})",
-            f"Cần tra soát ngoại lệ ({int((df['recon_status'] != 'MATCHED').sum())})",
-        ]
-    )
-
+    err_count = int((df["recon_status"] != "MATCHED").sum()) if len(df) else 0
+    sub_all, sub_err = st.tabs([f"Tất cả giao dịch ({len(df)})", f"Cần tra soát ngoại lệ ({err_count})"])
     max_amt = float(df["expected_amount"].max()) if len(df) else 1.0
 
     def show_grid(sub_df: pd.DataFrame, key_suffix: str):
@@ -644,9 +631,10 @@ def make_qr_image(payload: str) -> bytes:
     return buf.getvalue()
 
 
-if "recon_df" not in st.session_state:
+if st.session_state.get("recon_schema") != "recon_v2":
     m0, g0, b0 = sample_logs()
     st.session_state["recon_df"] = reconcile_3way(m0, g0, b0, 1.5)
+    st.session_state["recon_schema"] = "recon_v2"
 
 tab1, tab2 = st.tabs(
     [
@@ -677,7 +665,6 @@ with tab1:
 
     full_df = st.session_state["recon_df"]
 
-    # Thanh Slicer kiểu Power BI
     s1, s2, s3 = st.columns([1.4, 1.6, 1.2])
     channels = sorted(full_df["channel"].dropna().unique().tolist())
     sel_channels = s1.multiselect("Slicer · Kênh thanh toán", channels, default=channels)
@@ -751,4 +738,3 @@ with tab2:
     with s2:
         qr_text = f"VIETQR|ORD={order_id}|AMT={int(amount)}|ADD={urllib.parse.quote(order_id)}"
         st.image(make_qr_image(qr_text), caption=f"Mã VietQR thanh toán · {order_id} ({fmt_vnd(amount)})", width=260)
-
